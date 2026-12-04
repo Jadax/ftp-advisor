@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FTP Advisor
 // @namespace    http://tampermonkey.net/
-// @version      8.159
+// @version      8.160
 // @description  Tactical/scouting advisor for fromthepavilion.org (cricket sim): team, tactics, pitch, training, transfer market, youth and squad plan advice with projections. Full changelog: github.com/Jadax/ftp-advisor
 // @author       Tushant Sharma
 // @license      MIT
@@ -4066,19 +4066,23 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
             if (t.dataset.a === 'preview') return run(true);
             if (t.dataset.a === 'export') { const n = exportAdvisorDatabase(); return toast(`Exported ${n} matches \u2014 save the file into the project's data/ folder`); }
         }
-        // Background pass: only when switched on, throttled, and never while
-        // the user is on the orders/training page itself (their own edits).
+        // Background pass: read-only result recording on every page, the
+        // AUTOPILOT itself only when switched on, throttled, and never while
+        // the user is on the orders/training page (their own edits).
         function background(pageType) {
             const st = pilotState();
-            if (pageType === 'orders' || pageType === 'training') return;
-            // Recording results is read-only, so it runs even with the
-            // autopilot switched off.
-            if (!st.enabled) {
-                if (Date.now() - (st.ingestAt || 0) > MATCH_DB_INGEST_EVERY_H * 3600e3) {
-                    ingestCompletedMatches((m) => toast(m)).then(() => refresh()).catch(e => console.warn('[FTP Advisor] result recording failed:', e));
-                }
-                return;
+            // Recording results is READ-ONLY, so it runs even with the
+            // autopilot switched off — and on every page type, including
+            // orders/training: those are exactly where a player lands right
+            // after a match, and skipping them deferred the learning pass
+            // (win model, department gaps, spin:seam, training pace) until
+            // some unrelated page was visited. Only the AUTOPILOT run below
+            // (which submits forms) stays off the user's own edit pages.
+            if (Date.now() - (st.ingestAt || 0) > MATCH_DB_INGEST_EVERY_H * 3600e3) {
+                ingestCompletedMatches((m) => toast(m)).then(() => refresh()).catch(e => console.warn('[FTP Advisor] result recording failed:', e));
             }
+            if (pageType === 'orders' || pageType === 'training') return;
+            if (!st.enabled) return;
             if (Date.now() - (st.lastRun || 0) < PILOT_BACKGROUND_EVERY_MIN * 6e4) return;
             const lines = [];
             runAutoPilot({ log: (m) => lines.push(m), status }).then(() => {
@@ -4485,11 +4489,19 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
         // (WCSL2 = "Youth Friendly": youth-only, everyone rested). Format
         // then comes from the page's overs below.
         const compType = context.league ? loadCompTypes()[context.league] : null;
-        if (compType && (compType.youth || compType.friendly) && !/twenty20|t20|youth|one day/i.test(context.league)) {
+        // The competition type's youth/friendly nature is authoritative
+        // whatever the League cell happens to be named — a friendly whose
+        // label also carries a format word ("One Day Friendly") used to
+        // skip this branch entirely, silently restoring real fatigue for a
+        // match the manual says runs everyone rested. Only the FORMAT
+        // inference below stays guarded on a label without a format word.
+        if (compType && (compType.youth || compType.friendly)) {
             if (compType.friendly) context.isFriendly = true;
             if (compType.youth) { context.isYouthOnly = true; context.maxAge = YOUTH_MAX_AGE; }
-            context.matchTypeKnown = false;
-            context.compType = compType.matchType;
+            if (!/twenty20|t20|youth|one day/i.test(context.league)) {
+                context.matchTypeKnown = false;
+                context.compType = compType.matchType;
+            }
         }
         const orderSettings = scrapeMatchOrderSettings();
         if (orderSettings.oversPerEnd > 0) {
@@ -5591,10 +5603,13 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
             // Strategy 3: absolute last resort — if STILL deficit (every
             // eligible bowler is genuinely capped out, e.g. a squad with
             // too few bowling options for this format), extend any spell
-            // regardless of cap (exceed maxPerBowler). This should now
-            // only trigger when there really is no legal allocation left.
+            // regardless of cap (exceed maxPerBowler). A capacity rebalance
+            // pass below both fixEndTotal calls then moves those overs onto
+            // any bowler who still has quota (repeating the two ends'
+            // independent fills is not the fix — see the rebalance note),
+            // and only a genuinely capacity-forced squad ends over the cap;
+            // the single warning for that is emitted after the rebalance.
             if (deficit > 0) {
-                const before = deficit;
                 // Absorb the overage on the LEAST-loaded bowler who still
                 // has spell room, not blindly the first spell in the list —
                 // keeps the documented under-resourced overrun (<=2) on the
@@ -5610,8 +5625,29 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
                         deficit -= canAdd;
                     }
                 }
-                if (before > deficit) {
-                    console.warn(`[FTP Advisor] ${endName} end: squad has too few bowling options for this format — exceeded a bowler's per-match over limit by ${before - deficit} to fill the innings. Consider recruiting/training another bowler.`);
+                // Every spell may already be at maxPerSpell (typical for a
+                // genuinely under-resourced squad, e.g. 4 bowlers covering
+                // a 50-over innings): the extension loop above then can't
+                // absorb the remainder and the end would ship short —
+                // leaving overs unassigned, which the game rejects just as
+                // firmly as an over-cap bowler ("Over 38 has not been
+                // assigned"). A capacity-forced squad must still TILE the
+                // innings, so open a new spell for a remainder of at least
+                // minPerSpell, and extend an existing spell past maxPerSpell
+                // for a smaller one (maxPerSpell is our advisory margin,
+                // not a game rule; the over-cap warning covers the real
+                // constraint).
+                if (deficit >= minPerSpell) {
+                    for (const b of bowlers) {
+                        if (deficit < minPerSpell) break;
+                        const c = Math.min(deficit, maxPerSpell);
+                        spells.push({ player: b, overs: c, phase: 'Death overs', end: endName });
+                        deficit -= c;
+                    }
+                }
+                if (deficit > 0 && spells.length) {
+                    spells[spells.length - 1].overs += deficit;
+                    deficit = 0;
                 }
             }
 
@@ -5621,6 +5657,58 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
         }
         fixEndTotal(gSpells, perEnd, 'Gibson');
         fixEndTotal(sSpells, perEnd, 'Southern');
+
+        // ---- v8.160: capacity rebalance across bowlers ----
+        // The two ends are filled INDEPENDENTLY, and an end deficit smaller
+        // than minPerSpell can only be closed by opening a MINIMUM-size
+        // spell — which spends more of a bowler's match quota than the
+        // deficit needs. Regression it caused (5-bowler OD; 5 x 10 = exactly
+        // 50 overs of quota): both ends landed 24/25, the only spare quota
+        // (2 overs) sat on a bowler with no spell on the short end, the
+        // first end's Strategy 2.9 spent it, and the second end's Strategy 3
+        // over-capped a bowler by 1 — the Alfred Close 11-over class, on a
+        // squad with exactly enough capacity. Rebalance by moving overs
+        // BETWEEN spells on the SAME end: the tiling, per-end totals,
+        // min-spell and per-spell cap are all untouched (only the split
+        // point between two spells moves), while the over-capped bowler's
+        // match quota drops and an under-capped bowler's rises. Only when
+        // no under-capped bowler has spell room does the overrun stand —
+        // i.e. a genuinely capacity-forced squad — and one warning reports
+        // it after this pass.
+        const spellTotals = {};
+        [...gSpells, ...sSpells].forEach(sp => { spellTotals[sp.player.id] = (spellTotals[sp.player.id] || 0) + sp.overs; });
+        for (let pass = 0; pass < nb * 2; pass++) {
+            const over = bowlers.filter(b => (spellTotals[b.id] || 0) > maxPerBowler)
+                .sort((a, b) => (spellTotals[b.id] || 0) - (spellTotals[a.id] || 0))[0];
+            if (!over) break;
+            const target = maxPerBowler;
+            let progress = false;
+            for (const spells of [gSpells, sSpells]) {
+                if ((spellTotals[over.id] || 0) <= target) break;
+                for (const a of spells) {
+                    if ((spellTotals[over.id] || 0) <= target) break;
+                    if (a.player.id !== over.id || a.overs <= minPerSpell) continue;
+                    for (const b of spells) {
+                        if ((spellTotals[over.id] || 0) <= target) break;
+                        if (b.player.id === a.player.id) continue;
+                        const room = Math.min(target - (spellTotals[b.player.id] || 0), maxPerSpell - b.overs);
+                        if (room <= 0) continue;
+                        const k = Math.min((spellTotals[over.id] || 0) - target, a.overs - minPerSpell, room);
+                        if (k <= 0) continue;
+                        a.overs -= k; b.overs += k;
+                        spellTotals[a.player.id] -= k; spellTotals[b.player.id] += k;
+                        progress = true;
+                    }
+                }
+            }
+            if (!progress) break;
+        }
+        {
+            const worst = bowlers.reduce((m, b) => Math.max(m, spellTotals[b.id] || 0), 0);
+            if (worst > maxPerBowler) {
+                console.warn(`[FTP Advisor] Squad has too few bowling options for this format — a bowler exceeds the per-match ${maxPerBowler}-over limit by ${worst - maxPerBowler} to fill the innings. Consider recruiting/training another bowler.`);
+            }
+        }
 
         const gFinal = endTotal(gSpells);
         const sFinal = endTotal(sSpells);
@@ -10306,16 +10394,26 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
         Object.values(loadProgress()).forEach(list => {
             for (let i = 1; i < list.length; i++) {
                 const a = list[i - 1], b = list[i];
-                const weeks = Math.round((b.t - a.t) / (7 * 864e5));
-                if (!a.prog || a.prog !== b.prog || a.prog === 'rest' || weeks < 1 || weeks > 6) continue;
+                // Elapsed time in weeks, NOT rounded: snapshots are at least
+                // PROGRESS_EVERY_DAYS (6) days apart, so a typical 6-day pair
+                // rounds to "1 week" and the expected gain is overstated by
+                // ~14% — a systematic low bias on every learned factor. The
+                // last (possibly partial) week's expected gain is scaled by
+                // the remaining fraction instead.
+                const weeks = (b.t - a.t) / (7 * 864e5);
+                if (!a.prog || a.prog !== b.prog || a.prog === 'rest' || weeks < 0.5 || weeks > 6) continue;
                 const rates = TRAINING_BASE_RATES[a.prog];
                 if (!rates) continue;
-                const skills = Object.keys(rates).filter(k => (a[k] || 0) < 14);
+                // Skills already at Legendary (or reaching it in this pair)
+                // are capped by the game, so their "actual" under-reports —
+                // exclude the whole skill rather than bias the ratio.
+                const skills = Object.keys(rates).filter(k => (a[k] || 0) < 14 && (b[k] || 0) < 15);
                 let exp = 0;
-                for (let w = 0; w < weeks; w++) {
+                for (let w = 0; w < weeks; w += 1) {
                     const pl = Object.assign({}, a, { age: a.age + w / 14, fatigue: 10 });
+                    const share = Math.min(1, weeks - w);
                     const g = estimateWeeklyTrainingGain(a.prog, pl, a.speed, { squadSizePenalty: squadPenaltyMultiplier(a.squad || 0) }) || {};
-                    skills.forEach(k => { exp += g[k] || 0; });
+                    skills.forEach(k => { exp += (g[k] || 0) * share; });
                 }
                 const act = skills.reduce((t, k) => t + Math.max(0, (b[k] || 0) - (a[k] || 0)) * 1000, 0);
                 const g = acc[(a.age || 0) < 21 ? 'youth' : 'senior'];
