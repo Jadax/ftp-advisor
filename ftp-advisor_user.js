@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FTP Advisor
 // @namespace    http://tampermonkey.net/
-// @version      8.160
+// @version      8.161
 // @description  Tactical/scouting advisor for fromthepavilion.org (cricket sim): team, tactics, pitch, training, transfer market, youth and squad plan advice with projections. Full changelog: github.com/Jadax/ftp-advisor
 // @author       Tushant Sharma
 // @license      MIT
@@ -3593,6 +3593,7 @@
             id: String(p.id), name: p.name, age: p.age, role: role.name, primary: role.value, bowlerType: p.bowlerType || '',
             proj: r ? r.proj : (p._dynastyCeiling ? Math.round(p._dynastyCeiling.ceiling) : null),
             at25Rank: r ? r.at25Rank : null,
+            at25Short: r ? !!r.at25Short : null, at25Depth: r ? r.at25Depth : null,
             nowRank: r ? r.nowRank : null, nowOf: r ? r.nowOf : null, nowGroup: r ? r.nowGroup : null, xiGroup: r ? r.xiGroup : null,
             xiNow: r && r.xi ? r.xi.filter(x => x.starts).map(x => x.format).join('+') : null,
             seasons: r && r.seasons ? r.seasons.map(x => [x.age, x.inXi ? 1 : 0, x.now ? 1 : 0]) : null,
@@ -3633,7 +3634,7 @@
             items.forEach(e => {
                 if (e.boughtAt || e.proj == null || !e.role) return;
                 const rr = rankAgainstFutureSquad(e.role, e.age, e.proj, e.id, null, squad, projOpts);
-                e.at25Rank = rr.rank; e.at25Cap = rr.cap;
+                e.at25Rank = rr.rank; e.at25Cap = rr.cap; e.at25Short = rr.short; e.at25Depth = rr.depth;
                 e.aheadOf = rr.ahead.slice(0, 2).map(p => `${p.name} ${p.proj}`);
             });
         }
@@ -3654,9 +3655,9 @@
                 <div class="vj-flex-between" style="gap:6px;"><span class="vj-fw-700" style="font-size:12px;">#${i + 1} <a href="${FTP_ORIGIN}/player.htm?playerId=${encodeURIComponent(e.id)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">${e.name}</a> <span class="vj-text-xs vj-text-muted">(${formatAgeDisplay(e.age)})</span>${firstTag}</span>
                 <span style="display:flex;align-items:center;gap:4px;">${badge}<button class="ftp-sl-remove" data-sl="${escapeHtml(e.id)}" title="Remove from shortlist" style="border:none;background:none;cursor:pointer;font-size:14px;">\u2715</button></span></div>
                 <div class="vj-text-xs vj-text-muted">${e.bowlerType && e.role === 'bowling' ? e.bowlerType.toUpperCase() + ' ' : ''}${ROLE[e.role] || e.role} \u00B7 ${skillLabel(e.primary)}${e.star != null ? ` \u00B7 \u2605 ${e.star}` : ''}</div>
-                ${e.nowRank != null && !e.boughtAt ? `<div class="vj-text-xs"><b>Now:</b> #${e.nowRank} of ${e.nowOf} ${e.nowGroup} ${ROLE[e.role] || e.role}s${e.xiNow != null ? ` \u00B7 ${e.xiNow ? `<span style="color:var(--vj-green);">starts in your ${e.xiGroup || ''} XI (${e.xiNow})</span>` : `<span class="vj-text-muted">not in your ${e.xiGroup || ''} XI today</span>`}` : ''}</div>` : ''}
-                ${e.seasons && e.seasons.length && !(e.seasons.length === 1 && e.seasons[0][2]) && !e.boughtAt ? `<div class="vj-text-xs"><b>In your senior XI each season:</b> ${e.seasons.map(([a, inXi, isNow]) => `<span style="color:${inXi ? 'var(--vj-green)' : 'var(--vj-text-muted)'};">${isNow ? 'now' : a} ${inXi ? '\u2713' : '\u2717'}</span>`).join(' \u00B7 ')}</div>` : ''}
-                ${e.proj != null ? `<div class="vj-text-xs"><b>At 25:</b> proj ${e.proj}${e.boughtAt ? '' : e.at25Rank ? ` \u00B7 <span style="${e.at25Rank > (e.at25Cap || TRANSFER_MAX_AT25_RANK[e.role] || 3) ? 'color:var(--vj-red);font-weight:700;' : ''}">#${e.at25Rank} in your side then${e.aheadOf && e.aheadOf.length ? ' \u2014 behind ' + e.aheadOf.join(', ') : ''}</span>` : ''}</div>` : ''}
+                ${e.nowRank != null && !e.boughtAt ? `<div class="vj-text-xs"><b>Now:</b> #${e.nowRank} of ${e.nowOf} ${e.nowGroup} ${ROLE[e.role] || e.role}s${e.xiNow != null ? ` on current skill \u00B7 ${e.xiNow ? `<span style="color:var(--vj-green);">starts in your ${e.xiGroup || ''} XI (${e.xiNow})</span>` : `<span class="vj-text-muted">not in your ${e.xiGroup || ''} XI today</span>`}` : ''}</div>` : ''}
+                ${e.seasons && e.seasons.length && !(e.seasons.length === 1 && e.seasons[0][2]) && !e.boughtAt ? `<div class="vj-text-xs"><b>In your senior XI each season:</b> ${e.seasons.map(([a, inXi, isNow]) => `<span style="color:${inXi ? 'var(--vj-green)' : 'var(--vj-text-muted)'};">${isNow ? 'now' : a} ${inXi ? '\u2713' : '\u2717'}</span>`).join(' \u00B7 ')}${e.at25Rank && e.at25Rank > (TRANSFER_XI_SLOTS[e.role] || 5) ? ' <span class="vj-text-muted">\u00B7 out at 25</span>' : ''}</div>` : ''}
+                ${e.proj != null ? `<div class="vj-text-xs"><b>At 25:</b> proj ${e.proj}${e.boughtAt ? '' : e.at25Rank ? ` \u00B7 <span style="${e.at25Rank > (e.at25Cap || TRANSFER_MAX_AT25_RANK[e.role] || 3) ? 'color:var(--vj-red);font-weight:700;' : ''}">#${e.at25Rank} in your side then \u2014 ${e.at25Rank <= (TRANSFER_XI_SLOTS[e.role] || 5) ? 'in the XI' : e.at25Rank <= (TRANSFER_XI_SLOTS[e.role] || 5) + TRANSFER_SQUAD_COVER ? `next in line (${TRANSFER_XI_SLOTS[e.role] || 5} in the XI)` : 'outside the XI'}${e.at25Short ? ` \u00B7 short role (${e.at25Depth} project ${MIN_PROJECTION_AT_25}+)` : ''}${e.aheadOf && e.aheadOf.length ? ' \u2014 behind ' + e.aheadOf.join(', ') : ''}</span>` : ''}</div>` : ''}
                 <div class="vj-text-xs" style="color:${ended ? 'var(--vj-text-muted)' : soon ? 'var(--vj-red)' : 'var(--vj-text)'};">\u23F1 ${e.deadlineTs ? deadlineText(e.deadlineTs) : 'deadline unknown'} \u00B7 bid $${(e.price || 0).toLocaleString()} <span class="vj-text-muted">(as of ${new Date(e.seenAt || e.addedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })})</span></div>
             </div>`;
         }).join('') + '<div class="vj-text-xs vj-text-muted vj-mt-4">Bids and deadlines update whenever the player turns up in a market scan.</div></details>';
@@ -11808,6 +11809,19 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
                                     const role = r.role === 'keeping' ? 'keeper' : r.role === 'bowling' ? 'bowler' : 'batter';
                                     const col = (rank) => rank <= TRANSFER_XI_SLOTS[r.role] ? 'var(--vj-green)' : 'var(--vj-text-muted)';
                                     const xi = (rank) => rank <= TRANSFER_XI_SLOTS[r.role] ? ' \u2014 would start' : '';
+                                    const xiSlots = TRANSFER_XI_SLOTS[r.role] || 5;
+                                    // Explicit XI status at 25 (user 2026-12-05: "at
+                                    // what point will he drop down to 6th? I want a
+                                    // starter now but he must not be pointless at
+                                    // 25"). The rank alone read as ambiguous next to
+                                    // "starts today": #6 of 7 by CURRENT SKILL and
+                                    // "starts in the XI" are both true because the
+                                    // selector scores bowling, not the skill sum.
+                                    const at25Status = r.at25Rank == null ? ''
+                                        : r.at25Rank <= xiSlots ? ' \u2014 in the XI'
+                                        : r.at25Rank <= xiSlots + TRANSFER_SQUAD_COVER ? ` \u2014 next in line (${xiSlots} in the XI)`
+                                        : ' \u2014 outside the XI';
+                                    const outAt25 = r.at25Rank != null && r.at25Rank > xiSlots;
                                     const pending = !detailsFetched && !((p.experience || 0) > 0) ? ' <span class="vj-text-muted">(exp/talents not fetched)</span>' : '';
                                     const ROLE_WORD = { BAT: 'batter', BOWL: 'bowler', AR: 'all-rounder', WK: 'keeper' };
                                     const xiLine = r.xi ? r.xi.map(x => x.starts
@@ -11816,10 +11830,10 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
                                     const startsNow = r.xi && r.xi.some(x => x.starts);
                                     return `<div class="vj-text-xs vj-text-muted" style="margin-top:2px;">${p.bowlerType && r.role === 'bowling' ? p.bowlerType.toUpperCase() + ' ' : ''}${role} \u00B7 ${primaryName} ${skillLabel(primarySkill)} \u00B7 Tech ${skillLabel(p.technique)}${p.price ? ` \u00B7 $${p.price.toLocaleString()}` : ''}${p.wage ? ` \u00B7 wage $${p.wage.toLocaleString()}/wk` : ''}</div>
                                         ${p.deadlineTs ? `<div class="vj-text-xs vj-fw-700" style="margin-top:2px;color:${p.deadlineTs - Date.now() < 6 * 3600e3 ? 'var(--vj-red)' : 'var(--vj-text)'};">\u23F1 ${deadlineText(p.deadlineTs)}</div>` : ''}
-                                        <div class="vj-text-xs" style="margin-top:2px;color:${r.xi ? (startsNow ? 'var(--vj-green)' : 'var(--vj-text-muted)') : col(r.nowRank)};"><b>Now:</b> #${r.nowRank} of ${r.nowOf} ${r.nowGroup} ${role}s${r.xi ? '' : xi(r.nowRank)}${r.seniorSoon != null ? ` <span class="vj-text-muted">(turns 21 in ${r.seniorSoon} wk${r.seniorSoon === 1 ? '' : 's'} — a senior buy)</span>` : ''}${pending}</div>
+                                        <div class="vj-text-xs" style="margin-top:2px;color:${r.xi ? (startsNow ? 'var(--vj-green)' : 'var(--vj-text-muted)') : col(r.nowRank)};"><b>Now:</b> #${r.nowRank} of ${r.nowOf} ${r.nowGroup} ${role}s${r.xi ? ' on current skill' : xi(r.nowRank)}${r.seniorSoon != null ? ` <span class="vj-text-muted">(turns 21 in ${r.seniorSoon} wk${r.seniorSoon === 1 ? '' : 's'} - a senior buy)</span>` : ''}${pending}</div>
                                         ${r.xi ? `<div class="vj-text-xs" style="margin-top:1px;"><b>Starts in your ${r.xiGroup} XI today:</b> ${xiLine}</div>` : ''}
-                                        ${r.seasons && r.seasons.length && !(r.seasons.length === 1 && r.seasons[0].now) ? `<div class="vj-text-xs" style="margin-top:1px;"><b>In your senior XI each season:</b> ${r.seasons.map((x, i) => `<span style="color:${x.inXi ? 'var(--vj-green)' : 'var(--vj-text-muted)'};">${x.now ? 'now' : x.age} ${x.inXi ? '\u2713' : '\u2717'}</span>`).join(' \u00B7 ')}</div>` : ''}
-                                        <div class="vj-text-xs" style="margin-top:1px;color:${col(r.at25Rank)};"><b>At 25:</b> #${r.at25Rank} of ${r.at25Of} ${role}s in your squad then${xi(r.at25Rank)} <span class="vj-text-muted">(proj ${r.proj})</span></div>`;
+                                        ${r.seasons && r.seasons.length && !(r.seasons.length === 1 && r.seasons[0].now) ? `<div class="vj-text-xs" style="margin-top:1px;"><b>In your senior XI each season:</b> ${r.seasons.map((x, i) => `<span style="color:${x.inXi ? 'var(--vj-green)' : 'var(--vj-text-muted)'};">${x.now ? 'now' : x.age} ${x.inXi ? '\u2713' : '\u2717'}</span>`).join(' \u00B7 ')}${outAt25 ? ' <span class="vj-text-muted">\u00B7 out at 25</span>' : ''}</div>` : ''}
+                                        <div class="vj-text-xs" style="margin-top:1px;color:${col(r.at25Rank)};"><b>At 25:</b> #${r.at25Rank} of ${r.at25Of} ${role}s in your squad then${at25Status}${r.at25Short ? ` <span class="vj-text-muted">\u00B7 short role (${r.at25Depth} project ${MIN_PROJECTION_AT_25}+)</span>` : ''} <span class="vj-text-muted">(proj ${r.proj})</span></div>`;
                                 })()}
                                 <details style="margin-top:2px;"><summary class="vj-text-xs vj-text-muted" style="cursor:pointer;">Details</summary>
                                 <div class="vj-text-xs vj-text-muted" style="line-height:1.4;margin-top:2px;">
@@ -13015,6 +13029,8 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
             nowGroup: youth ? 'youth' : 'senior',
             at25Rank: at25.rank,
             at25Of: at25.of,
+            at25Short: !!at25.short,
+            at25Depth: at25.depth,
             proj: Math.round(cand.ceiling),
             seniorSoon: isYouthAge(candidate.age) && !youth ? weeksToAge(candidate.age, 21) : null,
             xiGroup: xiGroupIsSenior(candidate.age) ? 'senior' : 'youth',
