@@ -14,13 +14,15 @@ FTP Advisor adds a floating advisor panel to every major page of the game, each 
 
 | Page | What you get |
 |---|---|
-| 🎯 **Match Orders** | Toss recommendation, best XI, batting order, and bowling spell allocation — all weighted by pitch type, weather, and the opposition |
-| 🏋️ **Training** | Per-player training recommendations based on age-decay curves, skill-slowdown, and training talents — plus a youth development-curve check |
-| 💰 **Transfer Market** | Scores every search result against age-specific skill/wage benchmarks, flags real value picks, and generates sell lists for players worth offloading |
-| 🔍 **Opponent Scouting** | Pulls your next opponent's squad automatically so you're not walking in blind |
-| 🌱 **Youth Recruitment** | Evaluates recruits against community-backed age curves so you're not overpaying for a 16-year-old who won't develop |
+| 🎯 **Match Orders** | Toss recommendation, best XI, batting order, and bowling spell allocation — all weighted by pitch type, weather, the ground, and the opposition; grouped per end so it's easy to transcribe into the game's form |
+| 🏋️ **Training** | Per-player training recommendations based on age-decay curves, skill-slowdown, and training talents — plus a youth development-curve check and a multi-week plan |
+| 💰 **Transfer Market** | Scores every search result against age-aware benchmarks (starters now vs. development bets), projects every candidate to age 25, ranks them against your squad, and keeps a private shortlist |
+| 🔍 **Opponent Scouting** | Pulls your next opponent's squad automatically — including talents — so you're not walking in blind |
+| 🌱 **Youth Recruitment** | Evaluates recruits against your own development curve so you're not overpaying for a 16-year-old who won't develop |
 | 🏟️ **Ground & Academy** | Recommends pitch type, capacity upgrades, and academy investment based on your finances |
-| 📊 **Club Dashboard** | One glance at how fresh your cached data is, your next fixture, and supporter trends |
+| 📊 **Club Dashboard** | One glance at cache freshness, your next fixture, the private shortlist, and supporter trends |
+| 📈 **Learning Engine** | Keeps its own record of completed matches (scorecard, conditions, engine ratings) and re-calibrates from them: win model, where your departments lose, spin:seam strength, bowler-type value, observed training pace |
+| 🤖 **Optional Autopilot** | Off by default. When enabled, submits your training and the next match's orders (and runs the weekly youth recruit) — preview mode included, and every decision is logged |
 
 Everything runs locally in your browser. Your data stays yours.
 
@@ -55,7 +57,7 @@ On first run, the script tries to auto-detect your team from the page. If that f
 ## ❓ FAQ
 
 **Does this automate anything or play the game for me?**
-No. It's read-only analysis and recommendations — you still make every decision and click every button yourself.
+By default, no — it's read-only analysis and recommendations, and you click every button yourself. There is an **optional autopilot** (off unless you switch it on): it submits your training, the next match's orders, and the weekly youth recruit for you. Preview mode shows exactly what it would submit first, and every action is logged in its panel.
 
 **Will this get me banned?**
 It only reads pages you already have access to, the same way your browser normally would. That said, automation tools sit in a gray area for most browser games — use your own judgement about your server's rules.

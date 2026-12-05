@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FTP Advisor
 // @namespace    http://tampermonkey.net/
-// @version      8.163
+// @version      8.164
 // @description  Tactical/scouting advisor for fromthepavilion.org (cricket sim): team, tactics, pitch, training, transfer market, youth and squad plan advice with projections. Full changelog: github.com/Jadax/ftp-advisor
 // @author       Tushant Sharma
 // @license      MIT
@@ -89,6 +89,20 @@
     //       updateClubStatusUI, updateMatchesAdvisor
     //   SHARED UI LIB:            createPanel, addCommonStyles, makeDraggable,
     //       computeConfidence, renderConfidenceBadge, escapeHtml
+    //   GAME CLOCK:               parseGameDateTime, gameTimeToTs,
+    //       calibrateGameClock, deadlineText, timeLeftShort
+    //   MATCH DB & LEARNING:      ingestCompletedMatches, parseGameDetailsDoc,
+    //       parseMatchRatingsDoc, learnCompetitionType, learnFromMatchDb,
+    //       learnWinModel, learnDeptGaps, learnAdviceRecord,
+    //       learnBowlerTypeFromScorecards, learnTrainingFromProgress,
+    //       learnedSpinSeamFactor, learnedTrainingFactor, loadMatchDb/saveMatchDb,
+    //       recordPreMatch, recordAdvice, predictMatch, weakestDepartments,
+    //       logHealth, auditTransferList, healthChecks
+    //   TRANSFER RANK / XI:       minProjectionAt25, curveBenchmarkProjection,
+    //       at25RoleRank, rankAgainstFutureSquad, xiSeasons, projectedValueAfter,
+    //       startsBonusFor, squadRankLines, shortlistSnapshot, renderShortlistHtml
+    //   AUTOPILOT:                pilotDock, runAutoPilot, autoRecruitYouth,
+    //       fillOrdersForm, applyTrainingRecommendations, exportAdvisorDatabase
     // ============================================================
 
     // Debug logging off by default (public userscript). Enable: localStorage.ftpDebug = '1'
@@ -1585,7 +1599,7 @@
     // ============================================================
     function isStale(timestampKey, maxHours) {
         try {
-            const ts = parseInt(GM_getValue(timestampKey, '0'));
+            const ts = parseInt(GM_getValue(timestampKey, '0'), 10);
             if (!ts) return true;
             const ageMs = Date.now() - ts;
             const ageHours = ageMs / (1000 * 60 * 60);
@@ -1597,7 +1611,7 @@
 
     function getDataAgeText(timestampKey) {
         try {
-            const ts = parseInt(GM_getValue(timestampKey, '0'));
+            const ts = parseInt(GM_getValue(timestampKey, '0'), 10);
             if (!ts) return 'Never';
             const ageMs = Date.now() - ts;
             const ageMins = Math.floor(ageMs / (1000 * 60));
@@ -1626,7 +1640,7 @@
     function _loadCacheWithAge(dataKey, tsKey) {
         try {
             const raw = GM_getValue(dataKey, null);
-            const timestamp = parseInt(GM_getValue(tsKey, '0'));
+            const timestamp = parseInt(GM_getValue(tsKey, '0'), 10);
             if (!raw) return null;
             const parsed = JSON.parse(raw);
             const ageMs = Date.now() - timestamp;
@@ -1958,11 +1972,26 @@
     function _queuedRequest(opts) {
         const run = () => new Promise(runResolve => {
             setTimeout(() => {
-                const wind = (orig) => (arg) => { runResolve(null); if (orig) orig(arg); };
+                // Watchdog: GM_xmlhttpRequest normally fires one of the three
+                // callbacks, but a dropped handle would otherwise leave this
+                // promise (and every request queued behind it) pending
+                // forever. Settle the chain a little after the request's own
+                // timeout, and settle it too if the call throws synchronously
+                // (GM unavailable) — the caller's handlers still run either
+                // way, so its resolve/reject semantics are unchanged.
+                let done = false;
+                const settle = () => { if (done) return; done = true; clearTimeout(wd); runResolve(null); };
+                const wd = setTimeout(settle, (opts.timeout || 15000) + 3000);
+                const wind = (orig) => (arg) => { settle(); if (orig) orig(arg); };
                 opts.onload = wind(opts.onload);
                 opts.onerror = wind(opts.onerror);
                 opts.ontimeout = wind(opts.ontimeout);
-                GM_xmlhttpRequest(opts);
+                try {
+                    GM_xmlhttpRequest(opts);
+                } catch (e) {
+                    settle();
+                    if (opts.onerror) opts.onerror(e);
+                }
             }, 300);
         });
         _netChain = _netChain.then(run, run);
@@ -2994,15 +3023,15 @@
                     }
                 }
             } else if (label.includes('senior players')) {
-                info.seniorCount = parseInt(value.replace(/,/g, '')) || 0;
+                info.seniorCount = parseInt(value.replace(/,/g, ''), 10) || 0;
             } else if (label.includes('youth players')) {
-                info.youthCount = parseInt(value.replace(/,/g, '')) || 0;
+                info.youthCount = parseInt(value.replace(/,/g, ''), 10) || 0;
             } else if (label.includes('senior training efficiency')) {
                 info.seniorEfficiency = parseFloat(value.replace('%', '')) || 100;
             } else if (label.includes('youth training efficiency')) {
                 info.youthEfficiency = parseFloat(value.replace('%', '')) || 100;
             } else if (label.includes('weekly academy maintenance')) {
-                info.weeklyCost = parseInt(value.replace(/[$,]/g, '')) || 0;
+                info.weeklyCost = parseInt(value.replace(/[$,]/g, ''), 10) || 0;
             }
         });
 
@@ -3022,10 +3051,10 @@
 
         // Also try to parse from page text (fallback)
         const upgradeMatch = bodyText.match(/one[- ]?off cost.*?\$?([\d,]+)/i);
-        if (upgradeMatch && !info.upgradeCost) info.upgradeCost = parseInt(upgradeMatch[1].replace(/,/g, ''));
+        if (upgradeMatch && !info.upgradeCost) info.upgradeCost = parseInt(upgradeMatch[1].replace(/,/g, ''), 10);
 
         const refundMatch = bodyText.match(/refund.*?\$?([\d,]+)/i);
-        if (refundMatch && !info.downgradeRefund) info.downgradeRefund = parseInt(refundMatch[1].replace(/,/g, ''));
+        if (refundMatch && !info.downgradeRefund) info.downgradeRefund = parseInt(refundMatch[1].replace(/,/g, ''), 10);
 
         console.log('[FTP Academy] Parsed:', info.level, '(' + info.levelNum + '), upgrade: $' + info.upgradeCost, 'weekly: $' + info.weeklyCost);
         return info;
@@ -3438,7 +3467,7 @@
             });
 
             const ratingText = cells[cells.length - 1]?.textContent.trim() || '';
-            const rating = parseInt(ratingText.replace(/,/g, '')) || 0;
+            const rating = parseInt(ratingText.replace(/,/g, ''), 10) || 0;
 
             players.push({
                 id: playerId,
@@ -3684,7 +3713,7 @@
         // parseGameAge() for why parseFloat() here was silently wrong.
         const age = parseGameAge(getCell('age'));
         const ratingText = (getCell('rating') || '').replace(/,/g, '');
-        const rating = parseInt(ratingText) || 0;
+        const rating = parseInt(ratingText, 10) || 0;
 
         const bowlerTypeRaw = getCell('bowlerType').toLowerCase().trim();
         const bowlerTypes = ['rf','lf','rfs','lfs','rfm','lfm','rm','lm','rws','lws'];
@@ -3698,7 +3727,7 @@
         // Price: the current bid amount (transfer page shows bid, NOT wage)
         const priceText = getCell('price');
         const priceMatch = priceText.match(/\$([\d,]+)/);
-        const price = priceMatch ? parseInt(priceMatch[1].replace(/,/g, '')) : 0;
+        const price = priceMatch ? parseInt(priceMatch[1].replace(/,/g, ''), 10) : 0;
 
         const player = {
             id: playerId,
@@ -3770,7 +3799,7 @@
                         if (paddedPs.length > 0) {
                             const infoText = paddedPs[0].textContent;
                             const wageMatch = infoText.match(/\$([\d,]+)\s*wage/);
-                            if (wageMatch) result.wage = parseInt(wageMatch[1].replace(/,/g, ''));
+                            if (wageMatch) result.wage = parseInt(wageMatch[1].replace(/,/g, ''), 10);
                             const ratingMatch = infoText.match(/([\d,]+)\s*rating/);
                             if (ratingMatch) result.rating = parseInt(ratingMatch[1].replace(/,/g, ''), 10) || null;
                             const discMatch = infoText.match(/\((\d+)%\s*discount\)/i);
@@ -6323,7 +6352,7 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
                 <span class="ftp-stat-badge neutral">${context.pitch}${context.pitchFromCache ? ' \u00B7 from your ground' : ''}</span>
                 <span class="ftp-stat-badge neutral">${context.weather}${context.weatherFromCache ? ' \u00B7 from your ground' : ''}</span>
             </div>
-            <div class="ftp-stat-row"><span class="ftp-stat-label">Venue</span><span class="ftp-stat-value">${context.venue}</span></div>
+            <div class="ftp-stat-row"><span class="ftp-stat-label">Venue</span><span class="ftp-stat-value">${escapeHtml(context.venue)}</span></div>
             <div class="ftp-stat-row"><span class="ftp-stat-label">Pitch favours</span><span class="ftp-stat-value">${pitchEffect.favor}</span></div>
             <div class="vj-text-xs vj-text-muted vj-mt-4">${weatherEffect.desc || ''}</div>
         `;
@@ -8041,9 +8070,9 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
             const isYouth = m.matchClass.toLowerCase().includes('youth');
             const statusBadge = { needed: '<span class="ftp-stat-badge red">Needed</span>', set: '<span class="ftp-stat-badge amber">Set</span>', complete: '<span class="ftp-stat-badge green">Done</span>', unknown: '<span class="ftp-stat-badge neutral">?</span>' }[m.status] || '<span class="ftp-stat-badge neutral">?</span>';
             html += `<div class="ftp-rec low" style="padding:8px 10px;">
-                <div class="vj-flex-between">${statusBadge}<span class="vj-text-xs vj-text-muted">${m.date}</span></div>
-                <a href="${m.link}" class="vj-fw-700" style="color:var(--vj-text);text-decoration:none;font-size:12px;display:block;margin-top:4px;">${m.teams}</a>
-                <div class="vj-text-xs vj-text-muted vj-mt-4">${m.matchClass} ${isYouth ? '<span class="ftp-stat-badge amber" style="font-size:8px;">Youth</span>' : ''}</div>
+                <div class="vj-flex-between">${statusBadge}<span class="vj-text-xs vj-text-muted">${escapeHtml(m.date)}</span></div>
+                <a href="${m.link}" class="vj-fw-700" style="color:var(--vj-text);text-decoration:none;font-size:12px;display:block;margin-top:4px;">${escapeHtml(m.teams)}</a>
+                <div class="vj-text-xs vj-text-muted vj-mt-4">${escapeHtml(m.matchClass)} ${isYouth ? '<span class="ftp-stat-badge amber" style="font-size:8px;">Youth</span>' : ''}</div>
             </div>`;
         });
         const statusEl = document.getElementById('ftp-upcoming');
@@ -8491,7 +8520,9 @@ table.ftp-table {
         const spinners = players.filter(p => p.bowlerCategory === 'spin').length;
         const leftHanded = players.filter(p => p.isLeftHanded).length;
         const fatigued = players.filter(p => p.fatigue < 6);
-        const teamName = document.querySelector('h1 a')?.textContent.trim() || 'Team';
+        // Team names are chosen by other users and this page can be an
+        // OPPONENT's squad (user-controlled text) — escape before innerHTML.
+        const teamName = escapeHtml(document.querySelector('h1 a')?.textContent.trim() || 'Team');
 
         let html = `<div class="ftp-info-box success">
             <div class="vj-flex-between vj-mb-4"><span class="vj-fw-700" style="font-size:14px;">${teamName}</span><span class="ftp-stat-badge green">${isMyTeam ? 'Cached' : 'Opponent Cached'}</span></div>
@@ -8748,6 +8779,13 @@ table.ftp-table {
      * academy speed, age curve, a matching training talent, and skill
      * slowdown above Outstanding. Returns null for unknown programs.
      */
+    // Official training manual: training penalty by fatigue level, as a
+    // fraction of the normal rate — moderate=15%, weary=30%, listless=45%,
+    // exhausted=60%, shattered=75%, clinically dead=90%; satisfactory and
+    // fresher = 0%. ONE source: the weekly-gain estimate and the
+    // recommendation's rest/penalty messages both read this map (they used
+    // to hold separate fraction/percent copies that could drift apart).
+    const FATIGUE_TRAINING_PENALTY = { 5: 0.15, 4: 0.30, 3: 0.45, 2: 0.60, 1: 0.75, 0: 0.90 };
     function estimateWeeklyTrainingGain(programKey, player, academySpeed, opts) {
         const rates = TRAINING_BASE_RATES[programKey];
         if (!rates) return null;
@@ -8759,10 +8797,6 @@ table.ftp-table {
         // skills while in the youth squad." Gifted (X) talents have no
         // such restriction stated — they apply at any age.
         const isProdigy = (player.age || 0) < 21 && talents.some(t => t.toLowerCase().includes('prodigy'));
-        // Fatigue training penalty from official manual: moderate=15%,
-        // weary=30%, listless=45%, exhausted=60%, shattered=75%,
-        // clinically dead=90%. Satisfactory and below = 0%.
-        const FATIGUE_TRAINING_PENALTY = { 5: 0.15, 4: 0.30, 3: 0.45, 2: 0.60, 1: 0.75, 0: 0.90 };
         const fatiguePenalty = (opts && opts.fatiguePenalty !== undefined) ? opts.fatiguePenalty :
             (FATIGUE_TRAINING_PENALTY[player.fatigue] || 0);
         // Squad overcrowding penalty: 7.5% per extra player beyond 25.
@@ -9231,13 +9265,13 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
     function recommendTraining(player, squadContext, opts) {
         const rec = { program: 'batting', reason: '', priority: 'medium', warnings: [], skillGains: [] };
 
-        const FATIGUE_TRAINING_PENALTY = { 5: 15, 4: 30, 3: 45, 2: 60, 1: 75, 0: 90 };
         const academyInfo = squadContext?.academyInfo || null;
         const academySpeed = getAcademySpeedForPlayer(player, academyInfo);
+        const fatiguePenaltyPct = (f) => Math.round((FATIGUE_TRAINING_PENALTY[f] || 0) * 100);
 
         // 1. REST if exhausted/shattered/clinically dead
         if (player.fatigue <= 2) {
-            const penalty = FATIGUE_TRAINING_PENALTY[player.fatigue] || 90;
+            const penalty = FATIGUE_TRAINING_PENALTY[player.fatigue] != null ? fatiguePenaltyPct(player.fatigue) : 90;
             rec.program = 'rest';
             rec.reason = `Fatigue is ${SKILL_LABELS[player.fatigue] || player.fatigue} (${player.fatigue}/10). Rest to recover 1 fatigue level. Training at this fatigue level has a ${penalty}% penalty — almost no progress.`;
             rec.priority = 'critical';
@@ -9247,7 +9281,7 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
 
         // 2. Common warnings
         if (player.fatigue <= 5) {
-            const penalty = FATIGUE_TRAINING_PENALTY[player.fatigue] || 0;
+            const penalty = fatiguePenaltyPct(player.fatigue);
             rec.warnings.push(`Fatigue is ${player.fatigue}/10. Training penalty: ${penalty}%.${player.fatigue <= 4 ? ' Consider Rest if match is imminent.' : ''}`);
         }
         if (academyInfo && academyInfo.levelNum <= 1) {
@@ -9555,7 +9589,7 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
             // Show remaining upcoming fixtures too
             if (upcoming.length > 1) {
                 matchNote += '<div class="vj-text-xs vj-text-muted" style="margin-top:4px;">Also upcoming: ' +
-                    upcoming.slice(1).map(m => `${m.teams} (${m.format})`).join(' \u00B7 ') + '</div>';
+                    upcoming.slice(1).map(m => `${escapeHtml(m.teams)} (${escapeHtml(m.format)})`).join(' \u00B7 ') + '</div>';
             }
 
             const recsContainer = document.getElementById('ftp-training-recs');
@@ -11094,7 +11128,7 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
                 const label = th.textContent.trim().toLowerCase();
                 const value = tds[0].textContent.trim();
                 if (label.includes('capacity')) info.capacity = parseInt(value.replace(/,/g, ''), 10) || 0;
-                else if (label.includes('ground name')) info.groundName = value;
+                else if (label.includes('ground name')) info.groundName = escapeHtml(value);
                 else if (label.includes('last upgraded')) info.lastUpgraded = value;
                 else if (label.includes('next upgrade')) info.nextUpgrade = value;
                 return;
@@ -12697,6 +12731,21 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
         }
     }
 
+    // Wait for the page's own table before rendering the first advice — the
+    // game renders some grids a moment after DOMContentLoaded. Bounded
+    // (75 x 200ms = 15s) so a page whose table never arrives can't poll
+    // forever; the panel then simply keeps its "Loading" state, which the
+    // next navigation replaces.
+    function pollForTable(selector, updateFn) {
+        let tries = 75;
+        const tick = () => {
+            if (document.querySelector(selector)) { updateFn(); return; }
+            if (--tries <= 0) { console.warn('[FTP Advisor] Table never appeared (' + selector + ') — advice skipped for this page'); return; }
+            setTimeout(tick, 200);
+        };
+        tick();
+    }
+
     // Helper: attach a standard refresh-button handler (orders, ground, academy)
     function _attachRefreshBtn(updateFn) {
         setTimeout(() => {
@@ -13464,14 +13513,7 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
             }, 500);
         } else if (pageType === 'squad') {
             createSquadUI();
-            const checkTable = () => {
-                if (document.querySelector('table#squad tbody tr')) {
-                    updateSquadAdvisor();
-                } else {
-                    setTimeout(checkTable, 200);
-                }
-            };
-            checkTable();
+            pollForTable('table#squad tbody tr', updateSquadAdvisor);
         } else if (pageType === 'ground') {
             scrapeGroundPage();
             createGroundUI();
@@ -13479,14 +13521,7 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
             _attachRefreshBtn(updateGroundAdvisor);
         } else if (pageType === 'training') {
             createTrainingUI();
-            const checkTable = () => {
-                if (document.querySelector('table tbody tr')) {
-                    updateTrainingAdvisor();
-                } else {
-                    setTimeout(checkTable, 200);
-                }
-            };
-            checkTable();
+            pollForTable('table tbody tr', updateTrainingAdvisor);
         } else if (pageType === 'matches') {
             createMatchesUI();
             updateMatchesAdvisor();
