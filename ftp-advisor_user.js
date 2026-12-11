@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FTP Advisor
 // @namespace    http://tampermonkey.net/
-// @version      8.165
+// @version      8.166
 // @description  Tactical/scouting advisor for fromthepavilion.org (cricket sim): team, tactics, pitch, training, transfer market, youth and squad plan advice with projections. Full changelog: github.com/Jadax/ftp-advisor
 // @author       Tushant Sharma
 // @license      MIT
@@ -13250,7 +13250,7 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
                 const vpk = computePlayerValuePerK(player);
                 return vpk != null ? ` · ${vpk.toFixed(1)} skill/$K` : '';
             })()} ${spareRatingBadge(computeSpareRating(player))}</div>
-            <div class="vj-text-xs vj-mb-4"><span class="vj-fw-700">Dynasty Score:</span> ${dynastyCeiling.current.toFixed(1)} now → <span class="vj-fw-700" style="color:var(--vj-gold);">${dynastyCeiling.ceiling.toFixed(1)} ceiling</span> (${dynastyCeiling.label}, age/academy/training-aware — same units as the sell lists and transfer market, safe to compare across ages)</div>
+            <div class="vj-text-xs vj-mb-4"><span class="vj-fw-700">Dynasty Score:</span> ${dynastyCeiling.current.toFixed(1)} now → <span class="vj-fw-700" style="color:var(--vj-gold);">${dynastyCeiling.ceiling.toFixed(1)} ceiling</span> (${dynastyCeiling.label}, age/academy/training-aware — same units as the sell lists and transfer market, safe to compare across ages)${(() => { const pace = learnedTrainingFactor(isYouth); return pace !== 1 ? ` <span class="vj-text-muted">· adjusted by your observed ${isYouth ? 'youth' : 'senior'} training pace ×${pace.toFixed(2)}</span>` : ''; })()}</div>
             ${!academyKnown(academyInfo) ? `<div class="vj-text-xs" style="color:var(--vj-amber);margin-bottom:4px;">⚠ Academy level unknown — Dynasty Score/Overall Rating above assume the slowest academy (no training boost). Visit the Academy page (logged in), then reload — projections rise to your real academy's speed.</div>` : ''}`;
 
         if (evalResult.strengths.length > 0) {
