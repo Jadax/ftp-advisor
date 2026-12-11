@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FTP Advisor
 // @namespace    http://tampermonkey.net/
-// @version      8.166
+// @version      8.167
 // @description  Tactical/scouting advisor for fromthepavilion.org (cricket sim): team, tactics, pitch, training, transfer market, youth and squad plan advice with projections. Full changelog: github.com/Jadax/ftp-advisor
 // @author       Tushant Sharma
 // @license      MIT
@@ -9620,9 +9620,33 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
 
         let html = '';
         if (academyInfo) {
+            // The learned pace is NOT the academy: academy speed (118% at
+            // Excellent) is already inside every weekly gain. This line is
+            // real observed level-ups vs the workbook's fully-rested,
+            // perfect-training ideal — it is where fatigue (moderate -15%,
+            // weary -30% ...) and model error show up, and every projection
+            // already multiplies by it. Shown here because "why is my
+            // training slower with a good academy?" is exactly the question
+            // it answers.
+            const learned = loadLearned();
+            const tr = learned && learned.version === LEARN_VERSION ? (learned.training || {}) : {};
+            const youthPace = learnedTrainingFactor(true);
+            const seniorPace = learnedTrainingFactor(false);
+            const paceParts = [];
+            if (youthPace !== 1) paceParts.push(`youth ×${youthPace.toFixed(2)}`);
+            if (seniorPace !== 1) paceParts.push(`senior ×${seniorPace.toFixed(2)}`);
+            let paceRow = '';
+            if (paceParts.length) {
+                paceRow = `<div class="ftp-stat-row"><span class="ftp-stat-label">Observed pace</span><span class="ftp-stat-value">${paceParts.join(' \u00B7 ')}</span></div>
+                <div class="vj-text-xs vj-text-muted">Real weekly level-ups vs the perfect-training model \u2014 fatigue penalties and model error show up here. Academy speed is already included separately; projections use this pace.</div>`;
+            } else {
+                const thin = ['youth', 'senior'].filter(g => tr[g] && tr[g].expected < TRAIN_LEARN_MIN_POINTS);
+                if (thin.length) paceRow = `<div class="vj-text-xs vj-text-muted">Training pace: ${thin.map(g => `${g} ${(tr[g].expected / 1000).toFixed(1)}/${TRAIN_LEARN_MIN_POINTS / 1000} predicted levels observed`).join(' \u00B7 ')} \u2014 projections use the model rate until more weeks are recorded.</div>`;
+            }
             html += `<div class="ftp-info-box ${boxClass}">
                 <div class="vj-flex-between"><span class="label">Academy</span><span class="ftp-stat-badge ${level <= 2 ? 'red' : level <= 4 ? 'amber' : 'green'}">${levelLabel.toUpperCase()} (${level}/10)</span></div>
                 <div class="ftp-stat-row vj-mt-4"><span class="ftp-stat-label">Training speed</span><span class="ftp-stat-value">${Math.round(speed * 100)}%</span></div>
+                ${paceRow}
                 <div class="ftp-stat-row"><span class="ftp-stat-label">Weekly cost</span><span class="ftp-stat-value">$${(academyInfo.weeklyCost || 0).toLocaleString()}</span></div>
             </div>`;
         }
