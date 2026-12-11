@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FTP Advisor
 // @namespace    http://tampermonkey.net/
-// @version      8.167
+// @version      8.168
 // @description  Tactical/scouting advisor for fromthepavilion.org (cricket sim): team, tactics, pitch, training, transfer market, youth and squad plan advice with projections. Full changelog: github.com/Jadax/ftp-advisor
 // @author       Tushant Sharma
 // @license      MIT
@@ -4034,9 +4034,24 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
     const winLines = ['senior', 'youth'].filter(g => wm[g] && wm[g].n).map(g => { const e = wm[g]; return `<div class="ck"><b class="${e.k != null ? 'ok' : 'no'}">\u2022</b><span>${g === 'senior' ? 'Senior' : 'Youth'} results vs the engine's team ratings: ${e.k != null ? `the higher-rated side won ${e.signRight} of ${e.n} (prediction error ${e.brier})` : `${e.n} rated results — need ${WIN_MODEL_MIN}`}</span></div>`; }).join('');
     const gapLines = [false, true].map(y => { const w = weakestDepartments(y, 2); return w.length ? `<div class="ck"><b class="ok">\u2022</b><span>${y ? 'Youth' : 'Senior'} losses: you trail most in ${w.map(x => `${x.label} ${Math.round(x.gap * 100)}%`).join(', ')} (${w[0].losses} losses)</span></div>` : ''; }).join('');
     const adviceLine = ad && (ad.followed.w + ad.followed.l + ad.changed.w + ad.changed.l) ? `<div class="ck"><b class="ok">\u2022</b><span>Advice record: followed ${ad.followed.w}W-${ad.followed.l}L, changed ${ad.changed.w}W-${ad.changed.l}L${ad.predicted.n ? ` \u00B7 win predictions right ${ad.predicted.right}/${ad.predicted.n}` : ''}</span></div>` : '';
+    const tac = L.version === LEARN_VERSION ? (L.tactics || {}) : {};
+    const tacLine = (() => {
+        const sorties = Object.values(tac.toss || {}).reduce((n, p) => n + p.bat.w + p.bat.l + p.bowl.w + p.bowl.l, 0);
+        const rate = (e) => e && e.balls >= 60 ? `${Math.round(e.runs / e.balls * 100)} r/100` : null;
+        const batBits = [[2, 'normal'], [5, 'aggressive'], [4, 'defensive']]
+            .map(([k, label]) => { const r = rate((tac.bat || {})[k]); return r ? `${label} ${r}` : ''; }).filter(Boolean);
+        const econ = (e) => e && e.overs >= 20 ? `${(e.runs / e.overs).toFixed(2)} rpo` : null;
+        const bowlBits = [[1, 'attacking'], [2, 'normal'], [3, 'defensive']]
+            .map(([k, label]) => { const e = econ((tac.bowl || {})[k]); return e ? `${label} ${e}` : ''; }).filter(Boolean);
+        const bits = [];
+        if (sorties) bits.push(`${sorties} toss decision${sorties > 1 ? 's' : ''} by pitch`);
+        if (batBits.length >= 2) bits.push(`batting ${batBits.join(' \u00B7 ')}`);
+        if (bowlBits.length >= 2) bits.push(`bowling ${bowlBits.join(' \u00B7 ')}`);
+        return bits.length ? `<div class="ck"><b class="ok">\u2022</b><span>Tactics record: ${bits.join(' \u00B7 ')}</span></div>` : '';
+    })();
     if (!rows.length && !comps.length && !typeLines && !trainLines && !winLines) return '<div class="lg">Learning starts once completed matches with engine ratings are recorded.</div>';
     return rows.map(([g, e]) => { const f = learnedSpinSeamFactor(g === 'youth'); return `<div class="ck"><b class="${f !== 1 ? 'ok' : 'no'}">${f > 1 ? '\u2191' : f < 1 ? '\u2193' : '\u2022'}</b><span>${g === 'youth' ? 'Youth' : 'Senior'} bowling: ${e.n} match${e.n > 1 ? 'es' : ''} \u2014 ${f === 1 ? (e.n < LEARN_MIN_MATCHES ? 'need ' + LEARN_MIN_MATCHES + ' to apply' : 'model already right') : `the engine rates your spinners ${f > 1 ? 'higher' : 'lower'} vs your seamers than the model did (\u00D7${f.toFixed(2)} applied)`}</span></div>`; }).join('')
-        + winLines + gapLines + adviceLine + typeLines + trainLines
+        + winLines + gapLines + adviceLine + tacLine + typeLines + trainLines
         + comps.map(([name, t]) => `<div class="ck"><b class="ok">\u2022</b><span>${esc(name)} = ${esc(t.matchType)}${t.youth ? ' \u2014 youth only' : ''}${t.friendly ? ', everyone rested' : ''}</span></div>`).join('');
 })()}</div>
 <div class="sec"><div class="h">Health</div>${healthChecks().map(c => ck(c.ok, c.msg)).join('')}</div>
@@ -6345,6 +6360,29 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
         const context = scrapeMatchContext();
         const { pitchEffect, weatherEffect } = conditionEffects(context);
 
+        // Learned tactics record (evidence): this pitch's toss record and the
+        // batting/bowling tactic rates, once enough samples exist. It does
+        // not override the rules — it lets you check them against results.
+        const tacticsLine = (() => {
+            const t = loadLearned().tactics || {};
+            const parts = [];
+            const toss = t.toss && t.toss[context.pitch];
+            if (toss && toss.bat.w + toss.bat.l >= 4) parts.push(`batting first ${toss.bat.w}W-${toss.bat.l}L`);
+            if (toss && toss.bowl.w + toss.bowl.l >= 4) parts.push(`bowling first ${toss.bowl.w}W-${toss.bowl.l}L`);
+            const rec = parts.length ? `Your record on ${context.pitch}: ${parts.join(' \u00B7 ')}` : '';
+            const rate = (e) => e && e.balls >= 60 ? `${Math.round(e.runs / e.balls * 100)} r/100` : null;
+            const batBits = [[2, 'normal'], [5, 'aggressive'], [4, 'defensive']]
+                .map(([k, label]) => rate((t.bat || {})[k]) ? `${label} ${rate(t.bat[k])}` : '').filter(Boolean);
+            const econ = (e) => e && e.overs >= 20 ? `${(e.runs / e.overs).toFixed(2)} rpo` : null;
+            const bowlBits = [[1, 'attacking'], [2, 'normal'], [3, 'defensive']]
+                .map(([k, label]) => econ((t.bowl || {})[k]) ? `${label} ${econ(t.bowl[k])}` : '').filter(Boolean);
+            const lines = [];
+            if (rec) lines.push(rec);
+            if (batBits.length >= 2) lines.push(`Your batting by tactic: ${batBits.join(' \u00B7 ')}`);
+            if (bowlBits.length >= 2) lines.push(`Your bowling by tactic: ${bowlBits.join(' \u00B7 ')}`);
+            return lines.length ? `<div class="vj-text-xs vj-text-muted vj-mt-4">\u{1F4DA} ${lines.join(' \u00B7 ')}</div>` : '';
+        })();
+
         // Context display
         document.getElementById('ftp-context').innerHTML = `
             <div class="vj-flex vj-gap-6 vj-mb-4" style="flex-wrap:wrap;">
@@ -6355,6 +6393,7 @@ ${matches.length ? matches.map(([id, m]) => ck(true, `Orders: ${esc(m.teams)} \u
             <div class="ftp-stat-row"><span class="ftp-stat-label">Venue</span><span class="ftp-stat-value">${escapeHtml(context.venue)}</span></div>
             <div class="ftp-stat-row"><span class="ftp-stat-label">Pitch favours</span><span class="ftp-stat-value">${pitchEffect.favor}</span></div>
             <div class="vj-text-xs vj-text-muted vj-mt-4">${weatherEffect.desc || ''}</div>
+            ${tacticsLine}
         `;
 
         // Data status
@@ -9026,7 +9065,7 @@ table.ftp-table {
             ADAPTIVE_PLAN_SKILLS.forEach(skill => { points[skill] = state[skill].level * 1000 + state[skill].progress; });
             const gains = estimateWeeklyTrainingGain(program, simPlayer, academySpeedAtWeek(academySpeed, week - 1), Object.assign({}, gainOpts || {}, { points }));
             if (!gains) continue;
-            const pace = learnedTrainingFactor(simPlayer.age < 21);
+            const pace = learnedTrainingFactor(simPlayer.age < 21, program);
             Object.keys(gains).forEach(skill => {
                 if (!state[skill] || state[skill].level >= 15) return;
                 state[skill].progress += pace === 1 ? (gains[skill] || 0) : Math.floor((gains[skill] || 0) * pace);
@@ -9348,6 +9387,29 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
         return rec;
     }
 
+    // Match-week rest decision (v8.168): who, among the probable XI for the
+    // next match, is too tired to train. Pure so the harness can exercise
+    // it — the caller applies the Rest programs. A match inside 3 days and
+    // fatigue at Listless or worse: training is penalised 45%+, and he'd
+    // start the match on less energy, so Rest wins. Fringe players keep
+    // training (development is the better use of their week).
+    function matchWeekRestTargets(players, next, now) {
+        if (!next || !next.matchDate) return { days: null, ids: null, players: [] };
+        const nextTs = next.matchDate instanceof Date ? next.matchDate.getTime() : new Date(next.matchDate).getTime();
+        if (!isFinite(nextTs)) return { days: null, ids: null, players: [] };
+        const days = Math.ceil((nextTs - now) / 864e5);
+        if (!(days <= 3)) return { days, ids: null, players: [] };
+        let xiIds = null;
+        try {
+            const ground = loadGroundCache() || {};
+            const mctx = { matchType: next.format || 'OD', overs: FORMAT_OVERS[next.format] || 50,
+                pitch: ground.pitch || 'Sporting', weather: ground.weather || 'Sunny',
+                isHome: true, isYouthOnly: /^Y/.test(next.format || ''), minSpellLength: 0, maxSpellLength: 0 };
+            xiIds = new Set(recommendLineup(players, mctx, null).map(p => String(p.id)));
+        } catch (e) { xiIds = null; }
+        return { days, ids: xiIds, players: players.filter(p => p.fatigue <= 3 && (!xiIds || xiIds.has(String(p.id)))) };
+    }
+
     // ============================================================
     // TRAINING UI
     // ============================================================
@@ -9520,26 +9582,31 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
         `;
         document.getElementById('ftp-training-stats').innerHTML = statsHtml;
 
-        // Recommendations — compact cards
-        let recsHtml = '';
-        recommendations.forEach(rec => {
-            const p = rec.player;
-            const currentProg = p.currentTraining || 'Unknown';
-            const isAlreadyCorrect = TRAINING_LABEL_TO_KEY[currentProg.toLowerCase()] === rec.program;
-            const gains = TRAINING_SKILL_GAINS[rec.program];
-            const priorityIcon = rec.priority === 'critical' ? '\u{1F534}' : rec.priority === 'high' ? '\u{1F7E0}' : rec.priority === 'medium' ? '\u{1F535}' : '\u26AA';
+        // Recommendations — compact cards. Extracted so the match-week pass
+        // below (which runs when the fixtures fetch lands) can turn tired
+        // match-XI players to Rest and re-render the same list.
+        const renderTrainingRecs = () => {
+            let recsHtml = '';
+            recommendations.forEach(rec => {
+                const p = rec.player;
+                const currentProg = p.currentTraining || 'Unknown';
+                const isAlreadyCorrect = TRAINING_LABEL_TO_KEY[currentProg.toLowerCase()] === rec.program;
+                const gains = TRAINING_SKILL_GAINS[rec.program];
+                const priorityIcon = rec.priority === 'critical' ? '\u{1F534}' : rec.priority === 'high' ? '\u{1F7E0}' : rec.priority === 'medium' ? '\u{1F535}' : '\u26AA';
 
-            recsHtml += `<div class="ftp-rec ${rec.priority}">
-                <div class="vj-flex-between"><span class="ftp-rec-name">${priorityIcon} ${p.name} <span class="vj-text-xs vj-text-muted">(${formatAgeDisplay(p.age)})</span></span><span class="vj-text-xs ${isAlreadyCorrect ? 'vj-text-muted' : ''}">${isAlreadyCorrect ? '\u2705' : '\u27A1'}</span></div>
-                <div class="ftp-rec-current">Now: ${currentProg} \u00B7 Bat ${skillLabel(p.batting).slice(0,3)} \u00B7 Bowl ${skillLabel(p.bowling).slice(0,3)} \u00B7 Tech ${skillLabel(p.technique).slice(0,3)} \u00B7 Field ${skillLabel(p.fielding).slice(0,3)} \u00B7 End ${skillLabel(p.endurance).slice(0,3)}${p.keeping > 0 ? ` \u00B7 Keep ${skillLabel(p.keeping).slice(0,3)}` : ''}</div>
-                <div class="ftp-rec-program">\u2192 ${TRAINING_PROGRAM_LABELS[rec.program] || rec.program}${rec.weeksToNextLevel ? ` <span class="vj-text-xs vj-text-muted">(~${rec.weeksToNextLevel}wk to next level)</span>` : ''}</div>
-                ${gains ? `<div class="ftp-rec-gains">${gains.gains.join(' | ')}</div>` : ''}
-                ${rec.projection && rec.primarySkill ? `<div class="ftp-rec-gains" style="color:var(--vj-blue);">\ud83d\udcc5 ${formatTrainingOutlook(rec.projection, rec.primarySkill, p[rec.primarySkill])}</div>` : ''}
-                <div class="ftp-rec-reason">${rec.reason}</div>
-                ${rec.warnings.length > 0 ? `<div class="ftp-rec-warnings">\u26A0 ${rec.warnings.join(' \u00B7 ')}</div>` : ''}
-            </div>`;
-        });
-        document.getElementById('ftp-training-recs').innerHTML = recsHtml;
+                recsHtml += `<div class="ftp-rec ${rec.priority}">
+                    <div class="vj-flex-between"><span class="ftp-rec-name">${priorityIcon} ${p.name} <span class="vj-text-xs vj-text-muted">(${formatAgeDisplay(p.age)})</span></span><span class="vj-text-xs ${isAlreadyCorrect ? 'vj-text-muted' : ''}">${isAlreadyCorrect ? '\u2705' : '\u27A1'}</span></div>
+                    <div class="ftp-rec-current">Now: ${currentProg} \u00B7 Bat ${skillLabel(p.batting).slice(0,3)} \u00B7 Bowl ${skillLabel(p.bowling).slice(0,3)} \u00B7 Tech ${skillLabel(p.technique).slice(0,3)} \u00B7 Field ${skillLabel(p.fielding).slice(0,3)} \u00B7 End ${skillLabel(p.endurance).slice(0,3)}${p.keeping > 0 ? ` \u00B7 Keep ${skillLabel(p.keeping).slice(0,3)}` : ''}</div>
+                    <div class="ftp-rec-program">\u2192 ${TRAINING_PROGRAM_LABELS[rec.program] || rec.program}${rec.weeksToNextLevel ? ` <span class="vj-text-xs vj-text-muted">(~${rec.weeksToNextLevel}wk to next level)</span>` : ''}</div>
+                    ${gains ? `<div class="ftp-rec-gains">${gains.gains.join(' | ')}</div>` : ''}
+                    ${rec.projection && rec.primarySkill ? `<div class="ftp-rec-gains" style="color:var(--vj-blue);">\ud83d\udcc5 ${formatTrainingOutlook(rec.projection, rec.primarySkill, p[rec.primarySkill])}</div>` : ''}
+                    <div class="ftp-rec-reason">${rec.reason}</div>
+                    ${rec.warnings.length > 0 ? `<div class="ftp-rec-warnings">\u26A0 ${rec.warnings.join(' \u00B7 ')}</div>` : ''}
+                </div>`;
+            });
+            document.getElementById('ftp-training-recs').innerHTML = recsHtml;
+        };
+        renderTrainingRecs();
 
         // ── Upcoming match context (background fetch) ───────────
         fetchUpcomingFixtures().then(upcoming => {
@@ -9561,22 +9628,33 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
                 matchNote = `<div class="ftp-alert info" style="margin-top:8px;"><span>\u{1F4C5}</span><div><strong>Next match in ${daysUntil} days:</strong> ${next.teams} (${next.matchClass})</div></div>`;
             }
 
-            // Match-week rest recommendations: when a match is within 3
-            // days, recommend Rest for fatigued starters (Listless or
-            // worse) — the game penalises fatigued players with lower
-            // starting energy, which matters more than one extra training
-            // session before a match.
+            // Match-week rest, APPLIED (v8.168): a match inside 3 days and a
+            // probable XI player at Listless or worse — training him is
+            // penalised 45%+ and he starts the match with less energy, so the
+            // engine calls Rest rather than merely warning. Only players the
+            // selector would pick for that format are rested; fringe players
+            // keep developing.
             if (daysUntil <= 3) {
-                const severeFatigue = players.filter(p => p.fatigue <= 3);
-                const moderateFatigue = players.filter(p => p.fatigue === 4);
-                if (severeFatigue.length > 0) {
-                    matchNote += `<div class="ftp-alert danger" style="margin-top:4px;"><span>\u{1F6A8}</span><div><strong>REST recommended before the match:</strong><div class="vj-text-xs vj-mt-4">` +
-                        severeFatigue.map(p => `${p.name} (${fatigueLabel(p.fatigue)} — fatigue ${p.fatigue}/10)`).join(', ') +
-                        `<br>These players will start the match with reduced energy if they train this week. Consider giving them Rest.</div></div></div>`;
-                }
-                if (moderateFatigue.length > 0 && severeFatigue.length === 0) {
-                    matchNote += `<div class="ftp-alert warning" style="margin-top:4px;"><span>\u26A0</span><div>` +
-                        `Fatigued starters: ${moderateFatigue.map(p => `${p.name} (${fatigueLabel(p.fatigue)})`).join(', ')} — consider Rest if match fitness is priority.</div></div>`;
+                const mw = matchWeekRestTargets(players, next, Date.now());
+                const restIds = new Set(mw.players.map(p => String(p.id)));
+                const toRest = recommendations.filter(r => r.program !== 'rest' && restIds.has(String(r.player.id)));
+                if (toRest.length) {
+                    toRest.forEach(r => {
+                        const pct = Math.round((FATIGUE_TRAINING_PENALTY[r.player.fatigue] || 0) * 100);
+                        r.program = 'rest'; r.priority = 'critical';
+                        r.reason = `Match in ${daysUntil} day${daysUntil === 1 ? '' : 's'} and ${fatigueLabel(r.player.fatigue)} (${r.player.fatigue}/10) — in the probable XI, so Rest this week (recovers a level before the match; training at this level is ~${pct}% slower).`;
+                        r.skillGains = TRAINING_SKILL_GAINS['rest'].gains;
+                        r.weeksToNextLevel = null; r.projection = null; r.primarySkill = null;
+                    });
+                    renderTrainingRecs();
+                    matchNote += `<div class="ftp-alert danger" style="margin-top:4px;"><span>\u{1F6A8}</span><div><strong>Match-week rest applied:</strong> <span class="vj-text-xs">${toRest.map(r => r.player.name).join(', ')} — probable XI and below Weary, so Rest beats a week of penalised training. Fringe players keep training.</span></div></div>`;
+                } else {
+                    const severeFatigue = players.filter(p => p.fatigue <= 2);
+                    if (severeFatigue.length > 0) {
+                        matchNote += `<div class="ftp-alert danger" style="margin-top:4px;"><span>\u{1F6A8}</span><div><strong>Injury risk before the match:</strong> ` +
+                            severeFatigue.map(p => `${p.name} (${fatigueLabel(p.fatigue)} — fatigue ${p.fatigue}/10)`).join(', ') +
+                            `<div class="vj-text-xs vj-mt-4">Not in the probable XI, so training continues \u2014 but consider Rest if you plan to play them.</div></div></div>`;
+                    }
                 }
             } else if (daysUntil <= 7) {
                 const severeFatigue = players.filter(p => p.fatigue <= 2);
@@ -9637,7 +9715,18 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
             if (seniorPace !== 1) paceParts.push(`senior ×${seniorPace.toFixed(2)}`);
             let paceRow = '';
             if (paceParts.length) {
+                const progParts = [];
+                ['youth', 'senior'].forEach(g => {
+                    const progs = tr[g] && tr[g].programs;
+                    if (!progs) return;
+                    Object.keys(progs).forEach(pr => {
+                        if (!(progs[pr].expected >= TRAIN_LEARN_PROGRAM_MIN_POINTS)) return;
+                        const f = learnedTrainingFactor(g === 'youth', pr);
+                        if (f !== 1) progParts.push(`${g === 'senior' ? 'senior ' : ''}${TRAINING_PROGRAM_LABELS[pr] || pr} ×${f.toFixed(2)}`);
+                    });
+                });
                 paceRow = `<div class="ftp-stat-row"><span class="ftp-stat-label">Observed pace</span><span class="ftp-stat-value">${paceParts.join(' \u00B7 ')}</span></div>
+                ${progParts.length ? `<div class="vj-text-xs vj-text-muted">By program (enough weeks observed): ${progParts.join(' \u00B7 ')}</div>` : ''}
                 <div class="vj-text-xs vj-text-muted">Real weekly level-ups vs the perfect-training model \u2014 fatigue penalties and model error show up here. Academy speed is already included separately; projections use this pace.</div>`;
             } else {
                 const thin = ['youth', 'senior'].filter(g => tr[g] && tr[g].expected < TRAIN_LEARN_MIN_POINTS);
@@ -10416,6 +10505,10 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
     const PROGRESS_KEY = 'ftp_progress';
     const PROGRESS_EVERY_DAYS = 6;
     const TRAIN_LEARN_MIN_POINTS = 8000;
+    // Per-program ratios are sparser than the pooled age-group one (a club
+    // splits its weeks across ~10 programs), so they need less evidence to
+    // be trusted — but still a real sample (4 levels of expected gain).
+    const TRAIN_LEARN_PROGRAM_MIN_POINTS = 4000;
     const TRAIN_LEARN_CLAMP = [0.7, 1.3];
     const PROGRESS_SKILLS = ['batting', 'bowling', 'keeping', 'technique', 'fielding', 'endurance', 'power'];
     function loadProgress() {
@@ -10449,7 +10542,7 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
         return n;
     }
     function learnTrainingFromProgress() {
-        const acc = { youth: { exp: 0, act: 0, pairs: 0 }, senior: { exp: 0, act: 0, pairs: 0 } };
+        const acc = { youth: { exp: 0, act: 0, pairs: 0, progs: {} }, senior: { exp: 0, act: 0, pairs: 0, progs: {} } };
         Object.values(loadProgress()).forEach(list => {
             for (let i = 1; i < list.length; i++) {
                 const a = list[i - 1], b = list[i];
@@ -10477,19 +10570,39 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
                 const act = skills.reduce((t, k) => t + Math.max(0, (b[k] || 0) - (a[k] || 0)) * 1000, 0);
                 const g = acc[(a.age || 0) < 21 ? 'youth' : 'senior'];
                 g.exp += exp; g.act += act; g.pairs++;
+                // Per-program split: a player's pace varies by what he is
+                // training (and by which program the club runs it well). The
+                // pooled age-group factor stays as the fallback; a program's
+                // own ratio is used once it has enough observed points.
+                const p = g.progs[a.prog] || (g.progs[a.prog] = { exp: 0, act: 0, pairs: 0 });
+                p.exp += exp; p.act += act; p.pairs++;
             }
         });
         const out = {};
-        Object.entries(acc).forEach(([k, e]) => { if (e.pairs) out[k] = { pairs: e.pairs, expected: Math.round(e.exp), actual: Math.round(e.act) }; });
+        Object.entries(acc).forEach(([k, e]) => {
+            if (!e.pairs) return;
+            out[k] = { pairs: e.pairs, expected: Math.round(e.exp), actual: Math.round(e.act) };
+            const progs = {};
+            Object.entries(e.progs).forEach(([pr, pe]) => {
+                if (pe.pairs) progs[pr] = { pairs: pe.pairs, expected: Math.round(pe.exp), actual: Math.round(pe.act) };
+            });
+            if (Object.keys(progs).length) out[k].programs = progs;
+        });
         return out;
     }
-    function learnedTrainingFactor(isYouth) {
+    function learnedTrainingFactor(isYouth, program) {
         const L = loadLearned();
         const e = L.version === LEARN_VERSION && L.training ? L.training[isYouth ? 'youth' : 'senior'] : null;
-        if (!e || e.expected < TRAIN_LEARN_MIN_POINTS || !(e.expected > 0)) return 1;
-        const raw = e.actual / e.expected;
-        const shrunk = 1 + (raw - 1) * e.expected / (e.expected + TRAIN_LEARN_MIN_POINTS);
-        return Math.max(TRAIN_LEARN_CLAMP[0], Math.min(TRAIN_LEARN_CLAMP[1], shrunk));
+        if (!e || !(e.expected > 0)) return 1;
+        const shrinkOf = (x, min) => 1 + (x.actual / x.expected - 1) * x.expected / (x.expected + min);
+        // Program-specific first (it is the more actionable measurement),
+        // then the pooled age-group factor.
+        const pe = program && e.programs ? e.programs[program] : null;
+        if (pe && pe.expected >= TRAIN_LEARN_PROGRAM_MIN_POINTS) {
+            return Math.max(TRAIN_LEARN_CLAMP[0], Math.min(TRAIN_LEARN_CLAMP[1], shrinkOf(pe, TRAIN_LEARN_PROGRAM_MIN_POINTS)));
+        }
+        if (e.expected < TRAIN_LEARN_MIN_POINTS) return 1;
+        return Math.max(TRAIN_LEARN_CLAMP[0], Math.min(TRAIN_LEARN_CLAMP[1], shrinkOf(e, TRAIN_LEARN_MIN_POINTS)));
     }
 
     // ---- Self-evaluation: how well the advisor reads the game ----
@@ -10623,6 +10736,12 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
             at: Date.now(), opponent: opp || '', matchType: plan.context.matchType, pitch: plan.context.pitch, weather: plan.context.weather,
             xi: plan.battingOrder.map(p => p.name), captain: (plan.battingOrder.find(p => p.isCaptain) || {}).name || '',
             keeper: (plan.battingOrder.find(p => p.role === 'WK') || {}).name || '', toss: plan.tossRec.decision,
+            // Tactics capture (v8.168): the plan's per-position batting
+            // tactics and its bowling plan, so results can later be tied to
+            // what was actually asked of each player. Kept small (positions
+            // and short codes, not full player objects).
+            batTactics: plan.battingOrder.map(p => ({ pos: p.position, t: p.battingTactic })),
+            bowlingPlan: (plan.bowling || []).map(s => ({ id: String(s.player && s.player.id || ''), name: s.player && s.player.name || '', end: s.end, start: s.startOver, overs: s.overs, t: s.tactic })),
             prediction: pred && pred.p != null ? { p: Math.round(pred.p * 1000) / 1000, ours: pred.ours, theirs: pred.theirs } : null
         };
         db[gameId] = m;
@@ -10657,6 +10776,85 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
             }
         });
         return rec;
+    }
+
+    // ---- Tactics record: what actually worked for THIS club ----
+    // Forward data: every orders-page render writes the plan's toss,
+    // per-position batting tactics and bowling plan into m.advice (v8.168).
+    // Older matches with an autopilot `pre` snapshot carry the same fields.
+    // Aggregates (minimum samples enforced at display):
+    //   toss[pitch]  = { bat: {w,l}, bowl: {w,l} }
+    //   bat[tactic]  = { runs, balls, n }  + batPhase[top|mid|tail][tactic]
+    //   bowl[tactic] = { runs, overs, wkts, n }
+    // Evidence only — it does not override the pitch/talent rules; it is
+    // shown on the orders page so the rules can be checked against results.
+    function tacticsPlanOf(m) {
+        if (m.pre && (m.pre.xi || m.pre.bowling)) {
+            return { toss: m.pre.toss, pitch: m.pre.pitch,
+                xi: (m.pre.xi || []).map(x => ({ name: x.name, pos: x.pos, t: x.batTactic })),
+                bowling: (m.pre.bowling || []).map(s => ({ name: s.name, overs: s.overs, t: s.tactic })) };
+        }
+        const a = m.advice;
+        if (!a) return null;
+        const posT = new Map((a.batTactics || []).map(x => [x.pos, x.t]));
+        return { toss: a.toss, pitch: a.pitch,
+            xi: (a.xi || []).map((name, i) => ({ name, pos: i + 1, t: posT.get(i + 1) })),
+            bowling: a.bowlingPlan || [] };
+    }
+    function learnTactics(db, myName) {
+        const out = { toss: {}, bat: {}, batPhase: {}, bowl: {}, n: 0 };
+        if (!myName) return out;
+        const phaseOf = pos => pos <= 4 ? 'top' : pos <= 8 ? 'mid' : 'tail';
+        Object.values(db).forEach(m => {
+            const plan = tacticsPlanOf(m);
+            if (!plan || !m.result) return;
+            const sd = matchSides(m, myName);
+            const text = (m.result && m.result.text) || '';
+            const won = sd ? sd.won : (text.indexOf(myName + ' won') === 0 ? true : / won /.test(text) ? false : null);
+            const pitch = (m.conditions && m.conditions.pitch) || plan.pitch || '';
+            if (plan.toss && won != null && PITCH_EFFECTS[pitch]) {
+                const t = out.toss[pitch] || (out.toss[pitch] = { bat: { w: 0, l: 0 }, bowl: { w: 0, l: 0 } });
+                (plan.toss === 'bat' ? t.bat : t.bowl)[won ? 'w' : 'l']++;
+                out.n++;
+            }
+            (m.result.innings || []).forEach(inn => {
+                if (inn.batting === myName) {
+                    const byKey = new Map();
+                    (inn.batting_card || []).forEach(b => byKey.set(playerNameKey(b.name), b));
+                    (plan.xi || []).forEach(x => {
+                        if (x.t == null) return;
+                        const b = byKey.get(playerNameKey(x.name));
+                        if (!b || !(b.balls > 0)) return;
+                        const add = (obj) => { const e = obj[x.t] || (obj[x.t] = { runs: 0, balls: 0, n: 0 }); e.runs += b.runs || 0; e.balls += b.balls || 0; e.n++; };
+                        add(out.bat);
+                        const ph = phaseOf(x.pos || 0);
+                        add(out.batPhase[ph] || (out.batPhase[ph] = {}));
+                    });
+                } else if (inn.bowling === myName) {
+                    // Assign each bowler's card figures to the tactic he
+                    // bowled at least 70% of his overs under; mixed-tactic
+                    // matches are skipped (no clean attribution).
+                    const spellsByKey = new Map();
+                    (plan.bowling || []).forEach(sp => {
+                        if (sp.t == null) return;
+                        const k = playerNameKey(sp.name);
+                        const e = spellsByKey.get(k) || { overs: 0, byT: {} };
+                        e.overs += sp.overs || 0;
+                        e.byT[sp.t] = (e.byT[sp.t] || 0) + (sp.overs || 0);
+                        spellsByKey.set(k, e);
+                    });
+                    (inn.bowling_card || []).forEach(b => {
+                        const sp = spellsByKey.get(playerNameKey(b.name));
+                        if (!sp || !(b.overs > 0) || !(sp.overs > 0)) return;
+                        const top = Object.entries(sp.byT).sort((a, c) => c[1] - a[1])[0];
+                        if (!top || top[1] / sp.overs < 0.7) return;
+                        const e = out.bowl[top[0]] || (out.bowl[top[0]] = { runs: 0, overs: 0, wkts: 0, n: 0 });
+                        e.runs += b.runs || 0; e.overs += b.overs; e.wkts += b.wickets || 0; e.n++;
+                    });
+                }
+            });
+        });
+        return out;
     }
 
     // ---- Self-checks: catch the kinds of mistakes that have happened ----
@@ -10795,7 +10993,8 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
         });
         const learned = { version: LEARN_VERSION, spinSeam: {}, updatedAt: Date.now(),
             bowlerType: learnBowlerTypeFromScorecards(db), training: learnTrainingFromProgress(),
-            winModel: learnWinModel(db, myName, compTypes), deptGaps: learnDeptGaps(db, myName, compTypes), advice: learnAdviceRecord(db, myName) };
+            winModel: learnWinModel(db, myName, compTypes), deptGaps: learnDeptGaps(db, myName, compTypes), advice: learnAdviceRecord(db, myName),
+            tactics: learnTactics(db, myName) };
         Object.entries(samples).forEach(([g, e]) => { learned.spinSeam[g] = { n: e.n, w: Math.round(e.w * 100) / 100, mean: Math.round(e.sum / e.w * 1000) / 1000 }; });
         GM_setValue(LEARNED_KEY, JSON.stringify(learned));
         return learned;
