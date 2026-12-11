@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FTP Advisor
 // @namespace    http://tampermonkey.net/
-// @version      8.164
+// @version      8.165
 // @description  Tactical/scouting advisor for fromthepavilion.org (cricket sim): team, tactics, pitch, training, transfer market, youth and squad plan advice with projections. Full changelog: github.com/Jadax/ftp-advisor
 // @author       Tushant Sharma
 // @license      MIT
@@ -98,7 +98,7 @@
     //       learnedSpinSeamFactor, learnedTrainingFactor, loadMatchDb/saveMatchDb,
     //       recordPreMatch, recordAdvice, predictMatch, weakestDepartments,
     //       logHealth, auditTransferList, healthChecks
-    //   TRANSFER RANK / XI:       minProjectionAt25, curveBenchmarkProjection,
+    //   TRANSFER RANK / XI:       minProjectionAt25,
     //       at25RoleRank, rankAgainstFutureSquad, xiSeasons, projectedValueAfter,
     //       startsBonusFor, squadRankLines, shortlistSnapshot, renderShortlistHtml
     //   AUTOPILOT:                pilotDock, runAutoPilot, autoRecruitYouth,
@@ -4015,7 +4015,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 <div class="sec"><div class="h">Switches</div>
 ${sw('enabled', '<b>Autopilot</b> \u2014 runs in the background on any page', st.enabled)}
 ${sw('training', 'Submit training (every ' + PILOT_TRAINING_EVERY_H + ' h)', st.training)}
-                        ${sw('recruit', 'Weekly youth recruit \u2014 keep if on or above your youth curve at 25, else retire', st.recruit !== false)}
+                        ${sw('recruit', 'Weekly youth recruit \u2014 keep if it projects 60+ at 25, else retire', st.recruit !== false)}
 ${sw('ordersOn', 'Submit match orders (within ' + AUTOPILOT_ORDERS_WINDOW_HOURS + ' h of the start)', st.ordersOn !== false)}</div>
 <div class="sec"><div class="h">Prep</div>
 ${ck(cache && cache.ageHours < 6, `Squad data \u2014 ${cache ? esc(getCacheAgeText(cache.ageDays)) : 'not loaded'}`)}
@@ -10928,7 +10928,7 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
 
     // ============================================================
     // WEEKLY YOUTH RECRUIT (user: pick the type we need, country Random,
-    // Next, Recruit Youth; keep if the recruit projects at/above the age bar at 25 (youth curve for 16-19, 60 for 20+) and
+    // Next, Recruit Youth; keep if the recruit projects at least 60 at 25 and
     // train him, else retire him). Live-verified forms (2026-11):
     // youthrecruit.htm `youthDev` 1 General / 2 Batsman / 3 Spin Bowler /
     // 4 Seam Bowler / 5 All-rounder / 6 Keeper, `country` 0 = Random,
@@ -11003,7 +11003,7 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
             // Same two gates as the transfer list: the user's scout base for
             // the age (live: a 16yo with Dreadful technique/fielding and a
             // 16k rating still "projected 61" — the 9-year training sim
-            // alone barely separates weak recruits) AND the age bar (youth curve for 16-19, 60 for 20+).
+            // alone barely separates weak recruits) AND the 60-at-25 bar.
             const base = checkScoutBenchmark(recruit);
             const failedBase = base.hasBenchmark && !base.passed ? base.failed.join('; ') : '';
             const bar = minProjectionAt25(recruit, { academyInfo, squadContext });
@@ -11720,11 +11720,11 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
                     // Why an age group is EMPTY (user, 2026-12-05: "why no
                     // youth players being recommended?"). Youths are scanned
                     // and fetched like everyone else; at the workbook
-                    // arithmetic an on-curve 16yo projects ~56 at 25 and a
-                    // good 17-18yo ~55-56, so the flat 60 bar filters almost
-                    // all of them — silently. Count the rejection reasons
-                    // per group from the evaluations isWorthShowing already
-                    // stamped and say so, instead of leaving an empty list.
+                    // arithmetic most 16-18yos project in the 50s at 25, so
+                    // the 60 bar filters them — silently. Count the rejection
+                    // reasons per group from the evaluations isWorthShowing
+                    // already stamped and say so, instead of leaving an empty
+                    // list.
                     (() => {
                         const groupOf = (e) => ageYears(e.age) >= 21 ? 'senior' : 'youth';
                         const shownIds = new Set(players.map(p => String(p.id)));
@@ -11745,19 +11745,19 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
                             const g = groups[gk];
                             if (!g.scanned || g.shown) return;
                             const parts = [
-                                [g.bar, gk === 'youth' ? `project below your development curve at 25` : `project below ${MIN_PROJECTION_AT_25} at 25`],
+                                [g.bar, `project below ${MIN_PROJECTION_AT_25} at 25`],
                                 [g.rank, 'sit outside the ranking cap for their role at 25'],
                                 [g.base, 'fail the age scout base'],
                                 [g.age, `are outside ${BUY_AGES_LABEL}`],
                                 [g.price, 'bid over the price cap'],
                                 [g.upgrade, 'do not upgrade on a current senior'],
                             ].filter(([n]) => n > 0).map(([n, t]) => `${n} ${t}`);
-                            html += `<div class="vj-text-xs vj-mb-8" style="color:var(--vj-amber);">No ${gk} target shown out of ${g.scanned} scanned \u2014 ${parts.join('; ')}.${gk === 'youth' ? ` Your youth bar is the flat ${MIN_PROJECTION_AT_25}-at-25 projection, which sits above the on-curve youth outcome at your academy.` : ''}</div>`;
+                            html += `<div class="vj-text-xs vj-mb-8" style="color:var(--vj-amber);">No ${gk} target shown out of ${g.scanned} scanned \u2014 ${parts.join('; ')}.${gk === 'youth' ? ` Youths must project ${MIN_PROJECTION_AT_25}+ at 25 to be worth a future first-team spot.` : ''}</div>`;
                         });
                     })();
                     const weakSenior = weakestDepartments(false, 2);
                     if (weakSenior.length) html += `<div class="vj-text-xs vj-mb-8" style="color:var(--vj-amber);">Where your seniors lose: you trail the teams that beat you most in ${weakSenior.map(w => `<b>${w.label}</b> (${Math.round(w.gap * 100)}%)`).join(' and ')} \u2014 over ${weakSenior[0].losses} losses.</div>`;
-                    html += `<div class="vj-text-xs vj-text-muted vj-mb-8">Shown: ages ${BUY_AGES_LABEL}, \u2264 $${TRANSFER_MAX_PRICE.toLocaleString()}, at 25 ${MIN_PROJECTION_AT_25}+ for 20-22yos (starter-now buys) and at least your own development curve for 16-19yos, your #1 keeper / top ${TRANSFER_MAX_AT25_RANK.batting} batter or bowler in your squad when he's 25 (your youths included), beating the player he'd replace by ${TRANSFER_UPGRADE_MARGIN}+ points — while a role has fewer than an XI's worth projecting ${MIN_PROJECTION_AT_25}+ (${TRANSFER_XI_SLOTS.batting + TRANSFER_SQUAD_COVER} batters / ${TRANSFER_XI_SLOTS.bowling + TRANSFER_SQUAD_COVER} bowlers / ${TRANSFER_XI_SLOTS.keeping + TRANSFER_SQUAD_COVER} keepers), anyone who'd make that XI plus ${TRANSFER_SQUAD_COVER} spare is shown. Aged ${TRANSFER_MUST_START_AGE}+: +${STARTS_NOW_BONUS} ★ for each format (OD, T20) he'd start in your senior XI today. Each role ranked separately, best \u2192 worst by \u2605 rating (projection at 25 from all skills, experience, talents and your academy; age; skill shape; bowler type; wage value \u2014 hover the badge for the breakdown), then projection, then cheaper bid.</div>`;
+                    html += `<div class="vj-text-xs vj-text-muted vj-mb-8">Shown: ages ${BUY_AGES_LABEL}, \u2264 $${TRANSFER_MAX_PRICE.toLocaleString()}, at 25 ${MIN_PROJECTION_AT_25}+ (every age and role \u2014 the future first-team bar), your #1 keeper / top ${TRANSFER_MAX_AT25_RANK.batting} batter or bowler in your squad when he's 25 (your youths included), beating the player he'd replace by ${TRANSFER_UPGRADE_MARGIN}+ points — while a role has fewer than an XI's worth projecting ${MIN_PROJECTION_AT_25}+ (${TRANSFER_XI_SLOTS.batting + TRANSFER_SQUAD_COVER} batters / ${TRANSFER_XI_SLOTS.bowling + TRANSFER_SQUAD_COVER} bowlers / ${TRANSFER_XI_SLOTS.keeping + TRANSFER_SQUAD_COVER} keepers), anyone who'd make that XI plus ${TRANSFER_SQUAD_COVER} spare is shown. Aged ${TRANSFER_MUST_START_AGE}+: +${STARTS_NOW_BONUS} ★ for each format (OD, T20) he'd start in your senior XI today. Each role ranked separately, best \u2192 worst by \u2605 rating (projection at 25 from all skills, experience, talents and your academy; age; skill shape; bowler type; wage value \u2014 hover the badge for the breakdown), then projection, then cheaper bid.</div>`;
                     if (!detailsFetched) {
                         // Talents aren't shown on the transfer search table
                         // at all (game limitation \u2014 only on the player's
@@ -12956,44 +12956,20 @@ const progMap = { batting: 'batting', bowling: 'bowling', keeping: 'keeperbattin
     const TRANSFER_XI_SLOTS = xiRoleSlots(['OD', 'T20']);
     // One spare per role on top of the XI, for fatigue/rotation (user, 2026-11-16).
     const TRANSFER_SQUAD_COVER = 1;
-    // The buying/keeping bar. Aged 20-22 (the "starter now" buys): flat at
-    // 25 for every role (user, 2026-11-12: 60; was 58 — set after seeing
-    // Silvastrie Gannile project exactly 58 on the workbook arithmetic).
-    // Youths 16-19 are held to YOUR OWN development curve instead (user,
-    // 2026-12-05, after the v8.120 arithmetic moved the scale: an on-curve
-    // 16yo projects ~56 at 25 and a good 17-18yo 55-56, so the flat 60 hid
-    // every youth). "Best" of the three options offered: a fixed 56 rejects
-    // on-curve 18s/19s, and keeping 60 only widens the rank cap without
-    // fixing quality. The curve bar is self-consistent (same YOUTH_DEV_CURVE
-    // their development targets already use) and re-derives itself if the
-    // projection model changes again.
+    // The buying/keeping bar: a candidate must project at least this at 25,
+    // for EVERY age and role (user, 2026-11-12: 60; was 58). It is the
+    // "future first-team" test: below it he is depth at best, so there is
+    // no point paying for him — the user's own words (2026-12-11) after a
+    // 53-projection youth surfaced: "No, I think they need to be 60 and
+    // above right? Otherwise what's the point."
+    // A curve-derived bar (v8.121, briefly restored in v8.163 for 16-19)
+    // is deliberately NOT used: at a mid-level academy an on-curve 16yo
+    // projects ~53, so "on curve" would re-admit exactly the prospects the
+    // user rejects. The flat 60 is the requirement; the rank caps and the
+    // empty-group diagnostic below explain who was filtered and why.
     const MIN_PROJECTION_AT_25 = 60;
-    const _curveBarCache = new Map();
-    function curveBenchmarkProjection(age, role, projOpts) {
-        const a = Math.max(16, Math.min(19, ageYears(age || 16)));
-        const academyInfo = projOpts && projOpts.academyInfo;
-        const speed = getAcademySpeedForPlayer({ age: a }, academyInfo);
-        const ctx = (projOpts && projOpts.squadContext) || {};
-        const key = [a, role, speed, squadSizeForPlayer({ age: a }, ctx)].join('|');
-        if (!_curveBarCache.has(key)) {
-            const c = YOUTH_DEV_CURVE[a];
-            const exp = interpAgeTableValue(AGE_SCOUT_THRESHOLDS, a, 'experience') || 1;
-            const p = { id: 'curve-' + key, name: 'curve', age: a, talents: [], fatigue: 10, form: 5,
-                batting: 1, bowling: 1, keeping: 1, technique: c.technique, fielding: c.fielding,
-                endurance: c.endurance || 3, power: 3, experience: c.experience || exp,
-                bowlerType: role === 'bowling' ? 'rm' : '', bowlerCategory: role === 'bowling' ? 'seam' : 'none' };
-            if (role === 'keeping') { p.keeping = c.primary; p.batting = Math.max(1, c.primary - 2); }
-            else p[role === 'bowling' ? 'bowling' : 'batting'] = c.primary;
-            _curveBarCache.set(key, computePlayerCeiling(p, speed, ctx, 25).ceiling);
-        }
-        return _curveBarCache.get(key);
-    }
-    // Youths: at least as good a development bet as an on-curve player of
-    // their age and role (the v8.121 rule, restored). 20-22: the flat 60.
-    function minProjectionAt25(player, projOpts) {
-        if (!player || !projOpts) return MIN_PROJECTION_AT_25;
-        if (ageYears(player.age || 0) >= 20) return MIN_PROJECTION_AT_25;
-        return Math.round(curveBenchmarkProjection(player.age, getPrimarySkillInfo(player).name, projOpts));
+    function minProjectionAt25() {
+        return MIN_PROJECTION_AT_25;
     }
     // "Would he start for me now?" — answered by the same selector Match
     // Orders uses (recommendLineup), on your squad of the group he'd join
